@@ -501,6 +501,74 @@ function nvStep(first){
 function nvWaze(){if(NV.dest)location.href='https://waze.com/ul?ll='+NV.dest[0]+','+NV.dest[1]+'&navigate=yes'}
 var _oi2=openIn;openIn=function(k){if(k==='nav'){navView();return}_oi2(k)};
 var _go=go;go=function(u){if(u==='maps://'||u==='waze://'||u==='comgooglemaps://'){openIn('nav');return}_go(u)};
+/* ===== GPS : trajet persistant, carte qui glisse ===== */
+(function(){var st=document.createElement('style');st.textContent=
+'#navv{position:absolute;inset:0;display:none;z-index:3;overflow:hidden;color:var(--ink);background:var(--card);-webkit-backdrop-filter:blur(28px);backdrop-filter:blur(28px);border:1px solid var(--line);border-radius:22px}'+
+'#navv.on{display:block;animation:slideIn .35s cubic-bezier(.2,.8,.2,1)}'+
+'#nvmapwrap{position:absolute;top:14px;bottom:14px;right:14px;left:calc(42% + 10px);border-radius:16px;overflow:hidden;box-shadow:0 8px 28px rgba(0,0,0,.3);transition:left .65s cubic-bezier(.77,0,.18,1)}'+
+'#navv.trip #nvmapwrap{left:14px}'+
+'#navv #nvmap{position:absolute;inset:0;flex:none;border-radius:0}'+
+'#nvhud{position:absolute;inset:0;z-index:1000;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;padding:10px}'+
+'#navv:not(.trip) #nvhud{display:none}'+
+'#nbar{pointer-events:auto;align-self:stretch;background:rgba(20,22,30,.82);color:#fff;padding:10px 14px;border-radius:14px;font-weight:600;font-size:17px;line-height:1.3}'+
+'#nbar:empty{visibility:hidden}'+
+'#nend{pointer-events:auto;align-self:flex-end;background:#ff3b30;padding:10px 18px}';
+document.head.appendChild(st)})();
+function ensureNav(){
+  var n=document.getElementById('navv');if(n)return n;
+  n=document.createElement('div');n.id='navv';
+  n.innerHTML='<div id="nvside" style="position:absolute;top:14px;bottom:14px;left:14px;width:calc(42% - 14px);display:flex;flex-direction:column;gap:8px;min-height:0"><div class="vr"><input id="nq" placeholder="Où allez-vous ?" autocapitalize="off"><button class="big" style="padding:10px 12px" onclick="nvSearch()">OK</button></div><div id="nres" style="flex:1;overflow:auto;font-size:14px"></div><button class="big" id="nwz" style="display:none;padding:12px" onclick="nvStart()">Commencer mon trajet</button></div><div id="nvmapwrap"><div id="nvmap"></div><div id="nvhud"><div id="nbar"></div><button class="big" id="nend" onclick="nvEnd()">Terminer le trajet</button></div></div>';
+  document.getElementById('main').insertBefore(n,document.getElementById('dots'));
+  return n;
+}
+function initNavMap(){
+  NV.map=L.map('nvmap',{zoomControl:false}).setView([46.6,2.4],6);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(NV.map);
+  NV.mk=null;NV.line=null;NV.dm=null;
+  if(NV.watch==null&&navigator.geolocation){NV.watch=navigator.geolocation.watchPosition(nvPos,function(){nvBar('Autorise la localisation pour Juke Play')},{enableHighAccuracy:true,maximumAge:2000})}
+  if(NV.me)nvPos({coords:{latitude:NV.me[0],longitude:NV.me[1]}});
+}
+function navView(){
+  var n=ensureNav();
+  document.getElementById('view').classList.remove('on');
+  n.classList.add('on');
+  loadLeaflet(function(){
+    if(!NV.map)initNavMap();
+    setTimeout(function(){NV.map.invalidateSize();if(NV.trip&&NV.me)NV.map.setView(NV.me,NV.map.getZoom())},60);
+  });
+}
+function nvPos(p){
+  var c=p.coords;NV.me=[c.latitude,c.longitude];
+  if(!NV.map)return;
+  if(!NV.mk){NV.mk=L.circleMarker(NV.me,{radius:9,color:'#fff',weight:3,fillColor:'#0a84ff',fillOpacity:1}).addTo(NV.map);if(!NV.route)NV.map.setView(NV.me,15)}else NV.mk.setLatLng(NV.me);
+  if(NV.steps.length){nvStep();if(NV.trip)NV.map.panTo(NV.me)}
+}
+function nvAnimResize(){var t0=Date.now();(function f(){if(NV.map)NV.map.invalidateSize({animate:false});if(Date.now()-t0<750)requestAnimationFrame(f)})()}
+function nvStart(){
+  if(!NV.route)return;
+  NV.trip=true;
+  document.getElementById('navv').classList.add('trip');
+  nvAnimResize();
+  setTimeout(function(){if(NV.me)NV.map.setView(NV.me,16);nvStep(true)},720);
+  wake();
+}
+function nvEnd(){
+  NV.trip=false;NV.route=null;NV.steps=[];NV.said=-1;NV.dest=null;
+  try{speechSynthesis.cancel()}catch(e){}
+  if(NV.line){NV.map.removeLayer(NV.line);NV.line=null}
+  if(NV.dm){NV.map.removeLayer(NV.dm);NV.dm=null}
+  document.getElementById('navv').classList.remove('trip');
+  document.getElementById('nres').innerHTML='';document.getElementById('nq').value='';
+  document.getElementById('nwz').style.display='none';
+  nvBar('');nvAnimResize();
+  setTimeout(function(){if(NV.me)NV.map.setView(NV.me,15)},720);
+}
+var _oi3=openIn;openIn=function(k){
+  if(k!=='nav'){var n=document.getElementById('navv');if(n)n.classList.remove('on')}
+  _oi3(k);
+};
+var _cv=closeView;closeView=function(){var n=document.getElementById('navv');if(n)n.classList.remove('on');_cv()};
+hb.onclick=closeView;
 </script>
 </body>
 </html>
