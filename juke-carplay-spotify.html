@@ -393,6 +393,114 @@ prevT=function(){if(S.rt&&!Q.length){spApi('/me/player/previous',{method:'POST'}
     if(S.rt){spPoll();setInterval(spPoll,3000)}
   }catch(e){}
 })();
+/* ===== Spotify lu dans la page + GPS intégré ===== */
+function spEmbed(uri){
+  var m=/^spotify:(playlist|album|track|artist|show):([A-Za-z0-9]+)$/.exec(uri||'');if(!m)return;
+  var v=document.getElementById('view');
+  v.innerHTML='<button class="big" style="align-self:flex-start;padding:8px 14px" onclick="spView()">‹ Playlists</button><div id="sf"></div>';
+  document.getElementById('sf').innerHTML='<iframe src="https://open.spotify.com/embed/'+m[1]+'/'+m[2]+'?utm_source=generator&theme=0" allow="autoplay; clipboard-write; encrypted-media; fullscreen"></iframe>';
+}
+function spView(){
+  var v=document.getElementById('view');v.classList.add('on');
+  if(!S.rt){
+    v.innerHTML='<div style="overflow:auto"><b>Relier ton compte Spotify</b><p style="color:var(--sub);font-size:14px;line-height:1.5">1. Sur developer.spotify.com/dashboard, crée une appli gratuite.<br>2. Ajoute ce lien comme « Redirect URI » : <code id="ru"></code><br>3. Colle ici son Client ID.</p><div class="vr"><input id="cid" placeholder="Client ID" autocapitalize="off" autocorrect="off"><button class="big alt" onclick="spGo()">Connexion</button></div><button class="big" style="margin-top:10px" onclick="_oi(\'spotify\')">Continuer sans compte</button></div>';
+    document.getElementById('ru').textContent=RU;document.getElementById('cid').value=CID;return;
+  }
+  v.innerHTML='<div id="spme" style="font-weight:600;font-size:15px"></div><div id="spl" style="flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px;align-content:start"></div>';
+  spApi('/me').then(function(m){spMsg('Compte : '+((m&&m.display_name)||'Spotify'))}).catch(function(){spMsg('Connexion expirée : reconnecte-toi.');S.rt=null;save()});
+  spApi('/me/playlists?limit=40').then(function(j){
+    var g=document.getElementById('spl');if(!g)return;
+    ((j&&j.items)||[]).forEach(function(p){
+      if(!p)return;
+      var d=document.createElement('div');d.style.cssText='cursor:pointer;font-size:13px;text-align:center';
+      if(p.images&&p.images[0]){var im=new Image();im.src=p.images[0].url;im.style.cssText='width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;display:block';d.appendChild(im)}
+      else{var ph=document.createElement('div');ph.style.cssText='aspect-ratio:1;border-radius:12px;background:var(--line)';d.appendChild(ph)}
+      var t=document.createElement('div');t.textContent=p.name;t.style.cssText='margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';d.appendChild(t);
+      d.onclick=function(){spEmbed(p.uri)};
+      g.appendChild(d);
+    });
+  }).catch(function(){});
+}
+var NV={map:null,me:null,route:null,steps:[],si:0,dest:null,watch:null,mk:null,line:null,dm:null,said:-1};
+(function(){var st=document.createElement('style');st.textContent='#nvmap{flex:1;min-height:0;border-radius:14px;overflow:hidden}:root[data-theme="dark"] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9)}';document.head.appendChild(st)})();
+function loadLeaflet(cb){
+  if(window.L){cb();return}
+  var l=document.createElement('link');l.rel='stylesheet';l.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';document.head.appendChild(l);
+  var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';s.onload=cb;document.head.appendChild(s);
+}
+function dist(a,b){var R=6371000,r=Math.PI/180,dx=(b[1]-a[1])*r*Math.cos((a[0]+b[0])/2*r),dy=(b[0]-a[0])*r;return R*Math.sqrt(dx*dx+dy*dy)}
+function nvBar(t){var b=document.getElementById('nbar');if(b)b.textContent=t}
+function navView(){
+  var v=document.getElementById('view');v.classList.add('on');
+  v.innerHTML='<div style="display:flex;gap:10px;flex:1;min-height:0"><div style="width:42%;display:flex;flex-direction:column;gap:8px;min-height:0"><div class="vr"><input id="nq" placeholder="Où allez-vous ?" autocapitalize="off"><button class="big" style="padding:10px 12px" onclick="nvSearch()">OK</button></div><div id="nres" style="flex:1;overflow:auto;font-size:14px"></div><div id="nbar" style="font-weight:600;font-size:17px;line-height:1.3"></div><button class="big" id="nwz" style="display:none;padding:10px" onclick="nvWaze()">Ouvrir dans Waze</button></div><div id="nvmap"></div></div>';
+  loadLeaflet(nvInit);
+}
+function nvInit(){
+  if(NV.map){NV.map.remove();NV.map=null}
+  NV.mk=null;NV.line=null;NV.dm=null;
+  NV.map=L.map('nvmap',{zoomControl:false}).setView([46.6,2.4],6);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(NV.map);
+  if(NV.watch==null&&navigator.geolocation){NV.watch=navigator.geolocation.watchPosition(nvPos,function(){nvBar('Autorise la localisation pour Juke Play')},{enableHighAccuracy:true,maximumAge:2000})}
+  if(NV.me)nvPos({coords:{latitude:NV.me[0],longitude:NV.me[1]}});
+  if(NV.route)nvDraw();
+}
+function nvPos(p){
+  var c=p.coords;NV.me=[c.latitude,c.longitude];
+  if(!NV.map)return;
+  if(!NV.mk){NV.mk=L.circleMarker(NV.me,{radius:9,color:'#fff',weight:3,fillColor:'#0a84ff',fillOpacity:1}).addTo(NV.map);if(!NV.route)NV.map.setView(NV.me,15)}else NV.mk.setLatLng(NV.me);
+  if(NV.steps.length){NV.map.panTo(NV.me);nvStep()}
+}
+function nvSearch(){
+  var q=document.getElementById('nq').value.trim();if(!q)return;
+  var r=document.getElementById('nres');r.textContent='Recherche…';
+  var u='https://nominatim.openstreetmap.org/search?format=json&limit=5&accept-language=fr&q='+encodeURIComponent(q);
+  if(NV.me)u+='&viewbox='+(NV.me[1]-1)+','+(NV.me[0]+1)+','+(NV.me[1]+1)+','+(NV.me[0]-1);
+  fetch(u).then(function(x){return x.json()}).then(function(j){
+    r.innerHTML='';
+    if(!j.length){r.textContent='Aucun résultat';return}
+    j.forEach(function(p){var d=document.createElement('div');d.textContent=p.display_name;d.style.cssText='padding:8px 4px;border-bottom:1px solid var(--line);cursor:pointer';d.onclick=function(){nvGo(parseFloat(p.lat),parseFloat(p.lon))};r.appendChild(d)});
+  }).catch(function(){r.textContent='Recherche indisponible'});
+}
+function nvTxt(s){
+  var m=s.maneuver,mod={left:'à gauche','slight left':'légèrement à gauche','sharp left':'franchement à gauche',right:'à droite','slight right':'légèrement à droite','sharp right':'franchement à droite',uturn:'demi-tour'}[m.modifier]||'';
+  var rue=s.name?' sur '+s.name:'';
+  if(m.type==='depart')return 'Démarrez'+rue;
+  if(m.type==='arrive')return 'Vous êtes arrivé';
+  if(m.type==='roundabout'||m.type==='rotary')return 'Au rond-point, sortie '+(m.exit||'')+rue;
+  if(m.modifier==='straight'||!mod)return 'Continuez'+rue;
+  return 'Tournez '+mod+rue;
+}
+function nvGo(lat,lon){
+  if(!NV.me){nvBar('Position inconnue : autorise la localisation');return}
+  NV.dest=[lat,lon];
+  var u='https://router.project-osrm.org/route/v1/driving/'+NV.me[1]+','+NV.me[0]+';'+lon+','+lat+'?overview=full&geometries=geojson&steps=true';
+  fetch(u).then(function(x){return x.json()}).then(function(j){
+    if(!j.routes||!j.routes[0]){nvBar('Aucun itinéraire');return}
+    NV.route=j.routes[0];NV.steps=[];NV.said=-1;
+    NV.route.legs[0].steps.forEach(function(s){NV.steps.push({t:nvTxt(s),p:[s.maneuver.location[1],s.maneuver.location[0]]})});
+    document.getElementById('nres').textContent=Math.round(NV.route.distance/1000)+' km · '+Math.round(NV.route.duration/60)+' min';
+    document.getElementById('nwz').style.display='block';
+    nvDraw();nvStep(true);
+  }).catch(function(){nvBar('Itinéraire indisponible')});
+}
+function nvDraw(){
+  if(!NV.map||!NV.route)return;
+  if(NV.line)NV.map.removeLayer(NV.line);if(NV.dm)NV.map.removeLayer(NV.dm);
+  NV.line=L.geoJSON(NV.route.geometry,{style:{color:'#0a84ff',weight:7,opacity:.9}}).addTo(NV.map);
+  NV.dm=L.marker(NV.dest).addTo(NV.map);
+  NV.map.fitBounds(NV.line.getBounds(),{padding:[20,20]});
+}
+function nvStep(first){
+  if(!NV.steps.length||!NV.me)return;
+  if(first)NV.si=Math.min(1,NV.steps.length-1);
+  while(NV.si<NV.steps.length-1&&dist(NV.me,NV.steps[NV.si].p)<30)NV.si++;
+  var s=NV.steps[NV.si],d=Math.round(dist(NV.me,s.p));
+  nvBar(s.t+' · '+(d>=1000?(d/1000).toFixed(1)+' km':d+' m'));
+  if(d<200&&NV.said!==NV.si){NV.said=NV.si;try{var u=new SpeechSynthesisUtterance(s.t);u.lang='fr-FR';speechSynthesis.speak(u)}catch(e){}}
+}
+function nvWaze(){if(NV.dest)location.href='https://waze.com/ul?ll='+NV.dest[0]+','+NV.dest[1]+'&navigate=yes'}
+var _oi2=openIn;openIn=function(k){if(k==='nav'){navView();return}_oi2(k)};
+var _go=go;go=function(u){if(u==='maps://'||u==='waze://'||u==='comgooglemaps://'){openIn('nav');return}_go(u)};
 </script>
 </body>
 </html>
